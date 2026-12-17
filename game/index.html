@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Hometown Siblings</title>
+  <link rel="icon" href="/assets/favicon.png">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #0d0d1a; color: #e8e8f0;
+      font: 18px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+    [hidden] { display: none !important; }
+    body { display: flex; align-items: center; justify-content: center; }
+    #gate { width: min(22rem, 90vw); text-align: center; }
+    #gate input, #gate button { font: inherit; padding: .6rem .8rem; border-radius: 8px; border: 1px solid #555a80; }
+    #gate input { width: 100%; background: #1b1b30; color: inherit; margin: .5rem 0; }
+    button { cursor: pointer; background: #ffd54f; color: #1b1b30; font-weight: 600; }
+    #msg { min-height: 1.5em; color: #ffb4a8; }
+    progress { width: 100%; }
+    #game { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    /* The biggest 16:9 picture that fits. */
+    #canvas { display: block; width: min(100vw, 177.78vh); width: min(100vw, 177.78dvh); aspect-ratio: 16 / 9; outline: none; image-rendering: pixelated; }
+    #pad { display: none; width: 100%; justify-content: space-between; align-items: center;
+      padding: 16px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+    body.touch #pad { display: flex; }
+    #dpad { position: relative; width: 168px; height: 168px; border-radius: 50%; background: #23233d; }
+    #dpad span { position: absolute; width: 56px; height: 56px; line-height: 56px; text-align: center; font-size: 24px; color: #9a9ac0; }
+    #dpad span.on { color: #ffd54f; }
+    #dpad [data-k=ArrowUp] { left: 56px; top: 0; } #dpad [data-k=ArrowDown] { left: 56px; bottom: 0; }
+    #dpad [data-k=ArrowLeft] { left: 0; top: 56px; } #dpad [data-k=ArrowRight] { right: 0; top: 56px; }
+    .ab { width: 76px; height: 76px; border-radius: 50%; border: 0; font-size: 26px; }
+    #b { background: #6f74a8; color: #fff; margin-right: 12px; }
+    .ab.on { filter: brightness(1.3); }
+    /* Sideways: a smaller picture with the buttons beside it, so they never cover a menu. */
+    @media (orientation: landscape) {
+      body.touch #canvas { width: min(100vw - 320px, 177.78vh); width: min(100vw - 320px, 177.78dvh); }
+      body.touch #pad { position: fixed; inset: auto 0 0 0; padding: 0 6px 24px; pointer-events: none; }
+      body.touch #pad > * { pointer-events: auto; }
+      #dpad { width: 148px; height: 148px; }
+      #dpad span { width: 49px; height: 49px; line-height: 49px; }
+      #dpad [data-k=ArrowUp], #dpad [data-k=ArrowDown] { left: 49px; } #dpad [data-k=ArrowLeft], #dpad [data-k=ArrowRight] { top: 49px; }
+      #ab { width: 148px; display: flex; flex-direction: column-reverse; align-items: center; gap: 14px; }
+      #b { margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <form id="gate">
+    <h1>Hometown Siblings</h1>
+    <p id="ask"><label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" required>
+      <button type="submit">Play</button></p>
+    <progress id="bar" hidden></progress>
+    <p id="msg" role="alert"></p>
+  </form>
+  <div id="game" hidden>
+    <canvas id="canvas" width="960" height="540" tabindex="0">Your browser can't show this game.</canvas>
+    <div id="pad">
+      <div id="dpad"><span data-k="ArrowUp">▲</span><span data-k="ArrowDown">▼</span><span data-k="ArrowLeft">◀</span><span data-k="ArrowRight">▶</span></div>
+      <div id="ab"><button class="ab" id="b" type="button" data-code="KeyX" aria-label="Back">B</button><button class="ab" id="a" type="button" data-code="KeyE" aria-label="OK or talk">A</button></div>
+    </div>
+  </div>
+  <script src="index.js?v=e3f56ee40e6f"></script>
+  <script>
+    // The game's own files are in game.bin, encrypted (AES-GCM, key from the
+    // password by PBKDF2). Built by tools/web/build.mjs in the game's repo.
+    const DATA = 'game.bin?v=43f541da6eeb';
+    const ITERATIONS = 600000;
+    const KEY = 'family-game-password';
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('canvas');
+    let data = null;
+
+    const recall = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+    const remember = (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch { /* private mode */ } };
+
+    async function unlock(password) {
+      if (!data) {
+        const res = await fetch(DATA);
+        if (!res.ok) throw new Error('download');
+        data = await res.arrayBuffer();
+      }
+      const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', hash: 'SHA-256', salt: data.slice(0, 16), iterations: ITERATIONS },
+        raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(16, 28) }, key, data.slice(28));
+    }
+
+    async function play(password) {
+      $('ask').hidden = true;
+      $('bar').hidden = false;
+      $('msg').textContent = '';
+      let pack;
+      try {
+        pack = await unlock(password);
+      } catch (err) {
+        $('bar').hidden = true;
+        $('ask').hidden = false;
+        if (err.name === 'OperationError') {
+          remember(null);
+          $('msg').textContent = "That's not it. Try again?";
+          $('pw').select();
+        } else {
+          $('msg').textContent = "Couldn't load the game. Check the internet and try again.";
+        }
+        return;
+      }
+      remember(password);
+      try {
+        const missing = Engine.getMissingFeatures({ threads: false });
+        if (missing.length) throw new Error('This browser is missing: ' + missing.join(', '));
+        const engine = new Engine({
+          canvas, executable: 'index', canvasResizePolicy: 0, focusCanvas: true,
+          fileSizes: { 'index.wasm': 37686550 },
+          onProgress: (now, total) => { if (total > 0) { $('bar').max = total; $('bar').value = now; } },
+        });
+        await engine.init('index');
+        await engine.preloadFile(pack, 'index.pck');
+        $('gate').hidden = true;
+        $('game').hidden = false;
+        await engine.start({ args: ['--main-pack', 'index.pck'] });
+        canvas.focus();
+      } catch (err) {
+        console.error(err);
+        $('game').hidden = true;
+        $('gate').hidden = false;
+        $('bar').hidden = true;
+        $('msg').textContent = "The game couldn't start. " + (err.message || '');
+      }
+    }
+
+    $('gate').addEventListener('submit', (e) => { e.preventDefault(); play($('pw').value.trim()); });
+
+    // Touch buttons press the same keys a keyboard would.
+    const KEYS = { KeyE: 'e', KeyX: 'x' };
+    const send = (type, code) => canvas.dispatchEvent(new KeyboardEvent(type, { code, key: KEYS[code] || code, bubbles: true, cancelable: true }));
+    if (matchMedia('(any-pointer: coarse)').matches) document.body.classList.add('touch');
+
+    for (const btn of document.querySelectorAll('.ab')) {
+      const up = () => { if (btn.classList.contains('on')) { btn.classList.remove('on'); send('keyup', btn.dataset.code); } };
+      btn.addEventListener('pointerdown', (e) => { e.preventDefault(); btn.setPointerCapture(e.pointerId); btn.classList.add('on'); send('keydown', btn.dataset.code); });
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(t, up);
+    }
+    const dpad = $('dpad');
+    let held = null;
+    const hold = (k) => {
+      if (k === held) return;
+      if (held) { send('keyup', held); dpad.querySelector(`[data-k=${held}]`).classList.remove('on'); }
+      held = k;
+      if (held) { send('keydown', held); dpad.querySelector(`[data-k=${held}]`).classList.add('on'); }
+    };
+    const aim = (e) => {
+      const r = dpad.getBoundingClientRect();
+      const x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+      if (Math.hypot(x, y) < 14) return;
+      hold(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'ArrowRight' : 'ArrowLeft') : (y > 0 ? 'ArrowDown' : 'ArrowUp'));
+    };
+    dpad.addEventListener('pointerdown', (e) => { e.preventDefault(); dpad.setPointerCapture(e.pointerId); aim(e); });
+    dpad.addEventListener('pointermove', (e) => { if (dpad.hasPointerCapture(e.pointerId)) aim(e); });
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) dpad.addEventListener(t, () => hold(null));
+    $('game').addEventListener('contextmenu', (e) => e.preventDefault());
+    $('game').addEventListener('pointerup', () => canvas.focus());
+
+    if (recall()) play(recall());
+  </script>
+</body>
+</html>

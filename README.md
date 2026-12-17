@@ -11,5 +11,7 @@ GitHub Pages serves this repo as-is (`.nojekyll` turns Jekyll off).
 - `assets/style.css`: all styling; light/dark follows the system setting.
 - `dinner/`: password-protected dinner booking for friends, backed by a Google Apps Script
   web app (not linked from the site). Setup and settings are in `dinner/README.md`.
+- `game/`: password-protected browser game (not linked from the site). Generated files: the source and
+  build script are in a separate private repo.
 
 The previous Jekyll site is on the `jekyll-archive` branch.
