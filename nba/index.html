@@ -62,6 +62,17 @@
     .curve text { font: .7rem var(--sans); fill: var(--muted); }
     .legend { display: flex; gap: 1.2rem; font-size: .9rem; color: var(--muted); list-style: none; padding: 0; margin: .4rem 0 0; }
     .legend span { display: inline-block; width: 1.1rem; height: 3px; vertical-align: 4px; margin-right: .35rem; }
+    .nba { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nba { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; } }
+    :root[data-theme="dark"] .nba { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; }
+    .odds-chart { position: relative; }
+    .odds-chart svg text { font: .72rem var(--sans); fill: var(--muted); }
+    .odds-chart svg text.end { fill: var(--text); font-weight: 600; }
+    .odds-tip { position: absolute; top: 0; pointer-events: none; background: var(--bg); border: 1px solid var(--rule);
+      border-radius: 6px; padding: .3rem .5rem; font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .odds-tip i { display: inline-block; width: .8rem; height: 3px; vertical-align: 3px; margin-right: .3rem; }
+    .nba td.up { color: #1e7a3c; } .nba td.down { color: #b3261e; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nba td.up { color: #6fcf8f; } :root:not([data-theme="light"]) .nba td.down { color: #f2a09a; } }
   </style>
 </head>
 
@@ -93,6 +104,21 @@
     <div id="board" hidden>
       <h2 id="games-title">Today</h2>
       <div id="games" class="games"></div>
+
+      <div id="odds-wrap" hidden>
+        <h2>Championship odds</h2>
+        <p id="odds-stamp" class="hint"></p>
+        <div id="odds-chart-wrap" class="odds-chart" hidden>
+          <svg id="odds-chart" class="curve" viewBox="0 0 600 200" role="img" aria-label="Title odds over time for the leading teams"></svg>
+          <div id="odds-tip" class="odds-tip" hidden></div>
+          <ul id="odds-legend" class="legend"></ul>
+        </div>
+        <div class="scroll"><table id="odds"></table></div>
+        <p class="hint">From 10,000 simulations of the rest of the season, play-in and playoffs, starting from
+          today's Elo ratings, which keep moving with simulated results. Seeds use head-to-head record, then conference
+          record. Injuries aren't simulated: every team plays at full strength. "Week" is the change in title odds over
+          the last 7 days.</p>
+      </div>
 
       <h2>Recent results</h2>
       <p class="hint">The last call before tip-off, against the final score.</p>
@@ -213,6 +239,7 @@
           `<td class="num">${Math.round(r.margin_cov * 100)}%</td></tr>`).join('') + '</tbody>';
 
       drawCurve(d.live_curve || []);
+      renderOdds(d.odds);
 
       $('teams').innerHTML = '<thead><tr><th class="num">#</th><th>Team</th><th class="num">Elo</th><th class="num">W–L</th></tr></thead><tbody>' +
         (d.teams || []).map((t, i) => `<tr><td class="num">${i + 1}</td><td>${esc(t.team)}</td><td class="num">${t.elo}</td><td class="num">${t.w}–${t.l}</td></tr>`).join('') + '</tbody>';
@@ -245,6 +272,65 @@
         ${g.notes ? `<p class="foot">${esc(g.notes)}</p>` : ''}
         <p class="foot">${made ? `Updated ${made}` : ''}${report ? ` · injury report ${report}` : ''} · model v${g.model}</p>
       </article>`;
+    }
+
+    const odd = (p) => p >= 0.995 ? '>99%' : p >= 0.01 ? Math.round(p * 100) + '%' : p > 0 ? '<1%' : '—';
+
+    function renderOdds(o) {
+      $('odds-wrap').hidden = !o;
+      if (!o) return;
+      $('odds-stamp').textContent = `As of ${day(o.as_of)}, before that day's games.`;
+      $('odds').innerHTML = '<thead><tr><th class="num">#</th><th>Team</th><th class="num">W–L</th><th class="num">Projected</th>' +
+        '<th class="num">Playoffs</th><th class="num">Conf. finals</th><th class="num">Finals</th><th class="num">Title</th><th class="num">Week</th></tr></thead><tbody>' +
+        o.teams.map((t, i) => {
+          const ch = t.champion_prev == null ? null : Math.round((t.champion - t.champion_prev) * 1000) / 10;
+          const cls = ch == null || Math.abs(ch) < 0.5 ? '' : ch > 0 ? 'up' : 'down';
+          return `<tr><td class="num">${i + 1}</td><td>${esc(t.team)} <span class="hint">${esc(t.conf)}</span></td>` +
+            `<td class="num">${t.w}–${t.l}</td><td class="num">${Math.round(t.proj_w)}–${Math.round(t.proj_l)}</td>` +
+            `<td class="num">${odd(t.playoffs)}</td><td class="num">${odd(t.conf_finals)}</td><td class="num">${odd(t.finals)}</td>` +
+            `<td class="num"><strong>${odd(t.champion)}</strong></td>` +
+            `<td class="num ${cls}">${ch == null || Math.abs(ch) < 0.5 ? '' : (ch > 0 ? '+' : '−') + Math.abs(ch).toFixed(1)}</td></tr>`;
+        }).join('') + '</tbody>';
+      drawOdds(o);
+    }
+
+    // Title odds over time: the 4 current favourites, colour by team (fixed slot order by current odds).
+    function drawOdds(o) {
+      const h = o.history || { dates: [] }, dates = h.dates;
+      const teams = o.teams.map((t) => t.team).filter((t) => h.teams[t]).slice(0, 4);
+      $('odds-chart-wrap').hidden = dates.length < 2 || !teams.length;
+      if ($('odds-chart-wrap').hidden) return;
+      const W = 600, H = 200, L = 34, B = 22, T = 8, R = 44;
+      const max = Math.max(0.05, ...teams.flatMap((t) => h.teams[t])) * 1.08;
+      const x = (i) => L + (W - L - R) * i / (dates.length - 1), y = (v) => H - B - (H - B - T) * v / max;
+      const step = max > 0.3 ? 0.1 : max > 0.15 ? 0.05 : 0.02;
+      const ticks = [...Array(Math.floor(max / step) + 1)].map((_, i) => i * step);
+      const col = (i) => `var(--s${i + 1})`;
+      // end labels, nudged apart so they don't collide
+      const ends = teams.map((t, i) => ({ t, i, y: y(h.teams[t][dates.length - 1]) })).sort((a, b) => a.y - b.y);
+      for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 12);
+      $('odds-chart').innerHTML =
+        ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${Math.round(t * 100)}%</text>`).join('') +
+        teams.map((t, i) => `<path d="${h.teams[t].map((v, j) => `${j ? 'L' : 'M'}${x(j).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${col(i)}" stroke-width="2" stroke-linejoin="round"/>`).join('') +
+        ends.map((e) => `<text class="end" x="${W - R + 6}" y="${e.y + 4}">${esc(e.t)}</text>`).join('') +
+        `<line id="odds-x" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>` +
+        `<text x="${L}" y="${H - 4}">${esc(day(dates[0]))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(day(dates[dates.length - 1]))}</text>` +
+        `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="odds-hit"/>`;
+      $('odds-legend').innerHTML = teams.map((t, i) => `<li><span style="background:${col(i)}"></span>${esc(t)}</li>`).join('');
+      const svg = $('odds-chart'), tip = $('odds-tip'), xl = $('odds-x');
+      const move = (ev) => {
+        const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+        const j = Math.max(0, Math.min(dates.length - 1, Math.round((px - L) / (W - L - R) * (dates.length - 1))));
+        xl.setAttribute('x1', x(j)); xl.setAttribute('x2', x(j)); xl.setAttribute('visibility', 'visible');
+        tip.innerHTML = `<strong>${esc(day(dates[j]))}</strong><br>` + teams.map((t, i) => [t, i, h.teams[t][j]])
+          .sort((a, b) => b[2] - a[2]).map(([t, i, v]) => `<i style="background:${col(i)}"></i>${esc(t)} ${odd(v)}`).join('<br>');
+        tip.hidden = false;
+        const left = x(j) * r.width / W;
+        tip.style.left = (left > r.width / 2 ? left - tip.offsetWidth - 10 : left + 10) + 'px';
+      };
+      const hide = () => { tip.hidden = true; xl.setAttribute('visibility', 'hidden'); };
+      $('odds-hit').addEventListener('pointermove', move);
+      $('odds-hit').addEventListener('pointerleave', hide);
     }
 
     function drawCurve(c) {
@@ -286,7 +372,15 @@
           summary: [{ kind: 'live', model: 3, n: 40, acc: .65, elo_acc: .62, ll: .62, elo_ll: .63, margin_cov: .79 },
                     { kind: 'all', model: null, n: 40, acc: .65, elo_acc: .62, ll: .62, elo_ll: .63, margin_cov: .79 }],
           live_curve: [...Array(10)].map((_, i) => ({ date: today, n: 4 * (i + 1), model: Math.round(2.6 * (i + 1)), elo: Math.round(2.4 * (i + 1)) })),
-          teams: T.map((t, i) => ({ team: t, elo: 1650 - 25 * i, w: 18 - i, l: 8 + i })) } });
+          teams: T.map((t, i) => ({ team: t, elo: 1650 - 25 * i, w: 18 - i, l: 8 + i })),
+          odds: (() => {
+            const dates = [...Array(14)].map((_, i) => new Date(Date.now() - (13 - i) * 864e5).toISOString().slice(0, 10));
+            const base = [.28, .2, .14, .1, .08, .06, .04, .02];
+            return { as_of: today, prev_date: dates[6], teams: T.map((t, i) => ({ team: t, conf: i % 2 ? 'W' : 'E', elo: 1650 - 25 * i,
+                w: 18 - i, l: 8 + i, proj_w: 58 - 3 * i, proj_l: 24 + 3 * i, playoffs: Math.max(.05, 1 - .11 * i), top6: .9 - .1 * i,
+                play_in: .1, second_round: .8 - .1 * i, conf_finals: .6 - .07 * i, finals: .4 - .05 * i, champion: base[i], champion_prev: base[i] + (i % 3 - 1) * .02 })),
+              history: { dates, teams: Object.fromEntries(T.slice(0, 5).map((t, i) => [t, dates.map((_, j) => +(base[i] + .03 * Math.sin(j / 2 + i)).toFixed(3))])) } };
+          })() } });
       }, 250));
     }
 
