@@ -48,6 +48,20 @@
     .tag { display: inline-block; font: 600 .75rem var(--sans); padding: .05rem .4rem; border-radius: 4px;
       background: var(--accent-soft); color: var(--accent); margin-left: .3rem; vertical-align: 1px; }
     .game .foot { color: var(--muted); font-size: .8rem; margin: .7rem 0 0; }
+    .inj { margin: .7rem 0 0; font-size: .9rem; }
+    .inj summary { cursor: pointer; color: var(--muted); }
+    .inj h4 { font: 600 .85rem var(--sans); margin: .6rem 0 .2rem; }
+    .inj ul { list-style: none; padding: 0; margin: 0; }
+    .inj li { display: flex; gap: .5rem; align-items: baseline; padding: .15rem 0; border-bottom: 1px solid var(--rule); }
+    .inj li .who { flex: 1; min-width: 0; }
+    .inj li .why { color: var(--muted); font-size: .85rem; }
+    .inj li .elo { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .inj li.minor { color: var(--muted); }
+    .st { display: inline-block; font: 600 .7rem var(--sans); padding: 0 .35rem; border-radius: 4px; margin-left: .3rem;
+      border: 1px solid var(--rule); color: var(--muted); vertical-align: 1px; }
+    .st.out { border-color: currentColor; color: #b3261e; }
+    .st.q { border-color: currentColor; color: #9a6700; }
+    @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .st.out { color: #f2a09a; } :root:not([data-theme="light"]) .st.q { color: #e3b341; } }
 
     .nba table { width: 100%; border-collapse: collapse; font-size: .95rem; font-variant-numeric: tabular-nums; }
     .nba th, .nba td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--rule); }
@@ -269,6 +283,7 @@
           ${injury ? `<dt>Injuries</dt><dd>${injury} Elo</dd>` : ''}
           ${b2b.length ? `<dt>Rest</dt><dd>${b2b.map((t) => `${esc(t)}<span class="tag">back-to-back</span>`).join(' ')}</dd>` : ''}
         </dl>
+        ${injuryList(g)}
         ${g.notes ? `<p class="foot">${esc(g.notes)}</p>` : ''}
         <p class="foot">${made ? `Updated ${made}` : ''}${report ? ` · injury report ${report}` : ''} · model v${g.model}</p>
       </article>`;
@@ -333,6 +348,26 @@
       $('odds-hit').addEventListener('pointerleave', hide);
     }
 
+    // Players on the injury report used for this prediction. elo = what that player's
+    // status alone does to the team's rating in the prediction.
+    function injuryList(g) {
+      const inj = g.injuries;
+      if (!inj) return '';
+      const n = inj.away.length + inj.home.length;
+      if (!n) return '<p class="foot">Injury report: nobody listed.</p>';
+      const cls = (st) => /^(out|doubtful)$/i.test(st) ? 'out' : /questionable|game time/i.test(st) ? 'q' : '';
+      const team = (t, list) => !list.length ? '' : `<h4>${esc(t)}</h4><ul>` + list.map((r) => {
+        const e = Math.round(r.elo), minor = e === 0;
+        return `<li class="${minor ? 'minor' : ''}"><span class="who">${esc(r.name)}<span class="st ${cls(r.status)}">${esc(r.status)}</span>` +
+          `${r.reason ? ` <span class="why">${esc(r.reason)}</span>` : ''}</span>` +
+          `<span class="elo">${minor ? '' : signed(e) + ' Elo'}</span></li>`;
+      }).join('') + '</ul>';
+      return `<details class="inj"><summary>Injury report: ${n} player${n === 1 ? '' : 's'}</summary>` +
+        team(g.away, inj.away) + team(g.home, inj.home) +
+        '<p class="hint">Elo: the effect of that player\'s status alone on his team\'s rating in this prediction (questionable counts as half). ' +
+        'A plus means the team rates slightly higher without a low-rated player, since his minutes go to better ones. Blank: no effect (outside the rotation, or probable/available).</p></details>';
+    }
+
     function drawCurve(c) {
       $('curve-wrap').hidden = c.length < 2;
       if (c.length < 2) return;
@@ -365,7 +400,10 @@
         const g = (i, date, p) => ({ date, tip: ['7:00 PM', '7:30 PM', '10:00 PM'][i % 3], home: T[2 * i % 8], away: T[(2 * i + 1) % 8],
           label: '', p_home: p, p_elo: Math.min(.95, p + .04), margin: +(14 * (p - .5) * 2.4).toFixed(1), margin_lo: -15, margin_hi: 21,
           total: 226, total_lo: 202, total_hi: 250, inj_home: i === 0 ? -38 : 0, inj_away: 0, b2b_home: false, b2b_away: i === 1,
-          notes: i === 0 ? 'AAA: 2 out/doubtful' : '', model: 3, made_at: new Date().toISOString(), report: '05_30PM' });
+          notes: i === 0 ? 'AAA: 2 out/doubtful' : '', model: 3, made_at: new Date().toISOString(), report: '05_30PM',
+          injuries: i === 0 ? { away: [{ name: 'Demo Guard', status: 'Questionable', reason: 'Left ankle sprain', elo: -6 }],
+            home: [{ name: 'Demo Star', status: 'Out', reason: 'Right knee soreness', elo: -31 }, { name: 'Demo Wing', status: 'Out', reason: 'G League (two-way)', elo: 0 }] }
+            : { away: [], home: [] } });
         const recent = [...Array(8)].map((_, i) => Object.assign(g(i % 3, today, .3 + .06 * i), { home_score: 100 + 3 * i, away_score: 108 - i }));
         resolve({ ok: true, data: { generated_at: new Date().toISOString(), model_version: 3, season: 'Demo', today,
           games: [g(0, today, .71), g(1, today, .44), g(2, today, .58)], recent,
