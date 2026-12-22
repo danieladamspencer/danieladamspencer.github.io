@@ -135,7 +135,7 @@
       </div>
 
       <h2>Recent results</h2>
-      <p class="hint">The last call before tip-off, against the final score.</p>
+      <p class="hint">The last call before tip-off, against the final score. "Kalshi" is the market's tip-off price on the same pick.</p>
       <div class="scroll"><table id="recent"></table></div>
 
       <h2>Season so far</h2>
@@ -147,6 +147,20 @@
         <h3>Live picks: correct winners so far</h3>
         <svg id="curve" class="curve" viewBox="0 0 600 180" role="img" aria-label="Cumulative correct picks"></svg>
         <ul class="legend"><li><span style="background:var(--accent)"></span>Model</li><li><span style="background:var(--muted)"></span>Elo only</li></ul>
+      </div>
+
+      <div id="kalshi-wrap" hidden>
+        <h2>Against Kalshi</h2>
+        <p class="hint">Kalshi's NBA game markets as a benchmark: the price is the midpoint between the best bid and ask,
+          scaled so the two teams add up to 100%. "At tip-off" has seen every piece of news before the game; "at the
+          same time" is the market at the minute of the model's final prediction, the fairer comparison.</p>
+        <div class="scroll"><table id="kalshi-tip"></table></div>
+        <div class="scroll"><table id="kalshi-same"></table></div>
+        <div id="kcurve-wrap" hidden>
+          <h3>Season log-loss so far (lower is better)</h3>
+          <svg id="kcurve" class="curve" viewBox="0 0 600 180" role="img" aria-label="Running log-loss of the model and of Kalshi at tip-off"></svg>
+          <ul class="legend"><li><span style="background:var(--accent)"></span>Model</li><li><span style="background:var(--s2)"></span>Kalshi at tip-off</li></ul>
+        </div>
       </div>
 
       <h2>Team ratings</h2>
@@ -235,12 +249,12 @@
         '<p class="hint">No games today. Predictions appear on game days from 10 AM Eastern, and update as injury reports come in.</p>';
 
       const rec = d.recent || [];
-      $('recent').innerHTML = rec.length ? '<thead><tr><th>Date</th><th>Game</th><th>Pick</th><th class="num">Chance</th><th class="num">Final</th><th></th></tr></thead><tbody>' +
+      $('recent').innerHTML = rec.length ? '<thead><tr><th>Date</th><th>Game</th><th>Pick</th><th class="num">Chance</th><th class="num">Kalshi</th><th class="num">Final</th><th></th></tr></thead><tbody>' +
         rec.map((g) => {
           const pickHome = g.p_home >= 0.5, p = pickHome ? g.p_home : 1 - g.p_home;
           const homeWon = g.home_score > g.away_score, right = pickHome === homeWon;
           return `<tr><td>${esc(day(g.date))}</td><td>${esc(g.away)} @ ${esc(g.home)}</td><td>${esc(pickHome ? g.home : g.away)}</td>` +
-            `<td class="num">${pct(p)}</td><td class="num">${g.away_score}–${g.home_score}</td>` +
+            `<td class="num">${pct(p)}</td><td class="num">${g.kalshi == null ? '—' : pct(pickHome ? g.kalshi : 1 - g.kalshi)}</td><td class="num">${g.away_score}–${g.home_score}</td>` +
             `<td class="${right ? 'ok' : 'miss'}">${right ? '✓' : '✗'}</td></tr>`;
         }).join('') + '</tbody>' : '<tbody><tr><td class="hint">No finished games in the last week.</td></tr></tbody>';
 
@@ -253,6 +267,7 @@
           `<td class="num">${Math.round(r.margin_cov * 100)}%</td></tr>`).join('') + '</tbody>';
 
       drawCurve(d.live_curve || []);
+      renderKalshi(d.vs_kalshi);
       renderOdds(d.odds);
 
       $('teams').innerHTML = '<thead><tr><th class="num">#</th><th>Team</th><th class="num">Elo</th><th class="num">W–L</th></tr></thead><tbody>' +
@@ -277,6 +292,7 @@
         </div>
         <div class="bar-keys"><span>${esc(g.away)}</span><span>Elo alone: ${esc(g.home)} ${pct(g.p_elo)}</span><span>${esc(g.home)}</span></div>
         <dl>
+          ${g.kalshi != null ? `<dt>Kalshi</dt><dd>${esc(g.home)} ${pct(g.kalshi)} <span class="hint">(model ${pct(g.p_home)}; price when this page updated)</span></dd>` : ''}
           <dt>Score</dt><dd>${esc(g.away)} ${awayPts}, ${esc(g.home)} ${homePts}</dd>
           <dt>Margin</dt><dd>${esc(fav)} by ${Math.abs(g.margin).toFixed(1)} <span class="hint">(80%: ${side(g.margin_lo)} to ${side(g.margin_hi)})</span></dd>
           <dt>Total</dt><dd>${g.total.toFixed(0)} <span class="hint">(80%: ${g.total_lo.toFixed(0)}–${g.total_hi.toFixed(0)})</span></dd>
@@ -368,6 +384,35 @@
         'A plus means the team rates slightly higher without a low-rated player, since his minutes go to better ones. Blank: no effect (outside the rotation, or probable/available).</p></details>';
     }
 
+    function renderKalshi(v) {
+      $('kalshi-wrap').hidden = !v;
+      if (!v) return;
+      const table = (rows, first) => `<thead><tr><th>${first}</th><th class="num">Games</th><th class="num">Right</th><th class="num">Log-loss</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${r.n}</td><td class="num">${(r.acc * 100).toFixed(1)}%</td><td class="num">${r.ll.toFixed(3)}</td></tr>`).join('') + '</tbody>';
+      $('kalshi-tip').innerHTML = table(v.tip, 'All finished games');
+      $('kalshi-same').innerHTML = v.same_time ? table(v.same_time, 'Live predictions') : '';
+      const c = (v.curve || []).filter((p) => p.n >= 30);
+      $('kcurve-wrap').hidden = c.length < 2;
+      if (c.length < 2) return;
+      const W = 600, H = 180, L = 40, B = 22, T = 10, R = 54;
+      const vals = c.flatMap((p) => [p.model, p.kalshi]);
+      const lo = Math.floor(Math.min(...vals) * 50) / 50, hi = Math.ceil(Math.max(...vals) * 50) / 50;
+      const x = (i) => L + (W - L - R) * i / (c.length - 1), y = (q) => H - B - (H - B - T) * (q - lo) / (hi - lo);
+      const line = (k) => c.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join('');
+      const ticks = []; for (let t = lo; t <= hi + 1e-9; t += (hi - lo) / 2) ticks.push(t);
+      const last = c[c.length - 1], gap = Math.abs(y(last.model) - y(last.kalshi)) < 12 ? 6 : 0;
+      const up = last.model >= last.kalshi ? -1 : 1;
+      $('kcurve').innerHTML =
+        ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--rule)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${t.toFixed(2)}</text>`).join('') +
+        `<path d="${line('kalshi')}" fill="none" stroke="var(--s2)" stroke-width="2"/>` +
+        `<path d="${line('model')}" fill="none" stroke="var(--accent)" stroke-width="2"/>` +
+        `<text x="${W - R + 4}" y="${y(last.model) + 4 + up * gap}">${last.model.toFixed(3)}</text>` +
+        `<text x="${W - R + 4}" y="${y(last.kalshi) + 4 - up * gap}">${last.kalshi.toFixed(3)}</text>` +
+        c.map((p, i) => `<rect x="${(x(i) - (W - L - R) / (2 * (c.length - 1))).toFixed(1)}" y="${T}" width="${((W - L - R) / (c.length - 1)).toFixed(1)}" height="${H - B - T}" fill="transparent">` +
+          `<title>${esc(day(p.date))}, ${p.n} games: model ${p.model.toFixed(3)}, Kalshi ${p.kalshi.toFixed(3)}</title></rect>`).join('') +
+        `<text x="${L}" y="${H - 4}">${esc(day(c[0].date))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(day(last.date))} · ${last.n} games</text>`;
+    }
+
     function drawCurve(c) {
       $('curve-wrap').hidden = c.length < 2;
       if (c.length < 2) return;
@@ -400,7 +445,7 @@
         const g = (i, date, p) => ({ date, tip: ['7:00 PM', '7:30 PM', '10:00 PM'][i % 3], home: T[2 * i % 8], away: T[(2 * i + 1) % 8],
           label: '', p_home: p, p_elo: Math.min(.95, p + .04), margin: +(14 * (p - .5) * 2.4).toFixed(1), margin_lo: -15, margin_hi: 21,
           total: 226, total_lo: 202, total_hi: 250, inj_home: i === 0 ? -38 : 0, inj_away: 0, b2b_home: false, b2b_away: i === 1,
-          notes: i === 0 ? 'AAA: 2 out/doubtful' : '', model: 3, made_at: new Date().toISOString(), report: '05_30PM',
+          notes: i === 0 ? 'AAA: 2 out/doubtful' : '', model: 3, kalshi: Math.min(.95, p + .05), made_at: new Date().toISOString(), report: '05_30PM',
           injuries: i === 0 ? { away: [{ name: 'Demo Guard', status: 'Questionable', reason: 'Left ankle sprain', elo: -6 }],
             home: [{ name: 'Demo Star', status: 'Out', reason: 'Right knee soreness', elo: -31 }, { name: 'Demo Wing', status: 'Out', reason: 'G League (two-way)', elo: 0 }] }
             : { away: [], home: [] } });
@@ -409,6 +454,10 @@
           games: [g(0, today, .71), g(1, today, .44), g(2, today, .58)], recent,
           summary: [{ kind: 'live', model: 3, n: 40, acc: .65, elo_acc: .62, ll: .62, elo_ll: .63, margin_cov: .79 },
                     { kind: 'all', model: null, n: 40, acc: .65, elo_acc: .62, ll: .62, elo_ll: .63, margin_cov: .79 }],
+          vs_kalshi: { tip: [{ label: 'Model', n: 40, acc: .65, ll: .62 }, { label: 'Elo alone', n: 40, acc: .62, ll: .63 }, { label: 'Kalshi at tip-off', n: 40, acc: .68, ll: .59 }],
+            same_time: [{ label: 'Model', n: 12, acc: .58, ll: .66 }, { label: 'Kalshi at the same time', n: 12, acc: .67, ll: .64 }, { label: 'Kalshi at tip-off', n: 12, acc: .67, ll: .64 }],
+            curve: [...Array(20)].map((_, i) => ({ date: new Date(Date.now() - (19 - i) * 864e5).toISOString().slice(0, 10), n: 30 + 8 * i,
+              model: +(.64 - .002 * i + .01 * Math.sin(i)).toFixed(4), kalshi: +(.61 - .001 * i + .008 * Math.cos(i)).toFixed(4) })) },
           live_curve: [...Array(10)].map((_, i) => ({ date: today, n: 4 * (i + 1), model: Math.round(2.6 * (i + 1)), elo: Math.round(2.4 * (i + 1)) })),
           teams: T.map((t, i) => ({ team: t, elo: 1650 - 25 * i, w: 18 - i, l: 8 + i })),
           odds: (() => {
