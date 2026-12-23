@@ -215,6 +215,25 @@
       }
     }
 
+    // An open or restored tab would otherwise keep showing old predictions: fetch again
+    // when it comes back into view, and every few minutes while it stays visible.
+    const REFRESH_MS = 5 * 60 * 1000;
+    let shown = null, checkedAt = 0, checking = false;
+    async function refresh() {
+      if (!shown || !password || checking || document.hidden || Date.now() - checkedAt < REFRESH_MS) return;
+      checking = true;
+      const asked = password;
+      const r = await call({ action: 'get', password: asked });
+      checking = false;
+      checkedAt = Date.now();                              // also after a failure: don't hammer the script
+      if (!r.ok || password !== asked) return;             // keep what's shown; try again later
+      if (r.data.generated_at !== shown) { shown = r.data.generated_at; render(r.data); }
+    }
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('focus', refresh);
+    setInterval(refresh, 60 * 1000);
+
     async function load() {
       $('msg').textContent = 'Loading…';
       const r = await call({ action: 'get', password });
@@ -225,6 +244,8 @@
         return;
       }
       $('login').hidden = true;
+      shown = r.data.generated_at;
+      checkedAt = Date.now();
       render(r.data);
       $('board').hidden = false;
     }
